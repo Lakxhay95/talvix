@@ -1,16 +1,24 @@
 package com.talvix.userservice.service;
 
 import com.talvix.userservice.dto.AuthResponse;
+import com.talvix.userservice.dto.LoginRequest;
 import com.talvix.userservice.dto.RegisterRequest;
 import com.talvix.userservice.entity.User;
 import com.talvix.userservice.entity.UserRole;
 import com.talvix.userservice.repository.UserRepository;
+import io.jsonwebtoken.Jwts;
+import io.jsonwebtoken.SignatureAlgorithm;
+import io.jsonwebtoken.io.Decoders;
+import io.jsonwebtoken.security.Keys;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.kafka.core.KafkaTemplate;
 import org.springframework.security.crypto.bcrypt.BCryptPasswordEncoder;
 import org.springframework.stereotype.Service;
 
+import java.security.Key;
+import java.util.Date;
 import java.util.HashMap;
 import java.util.Map;
 
@@ -22,6 +30,15 @@ public class AuthService {
     private final UserRepository userRepository;
     private final BCryptPasswordEncoder passwordEncoder;
     private final KafkaTemplate<String, Object> kafkaTemplate;
+
+    @Value("${jwt.secret}")
+    private String secretKey;
+
+    @Value("${jwt.expiration}")
+    private long jwtExpiration;
+
+    @Value("${jwt.refresh-expiration}")
+    private long refreshExpiration;
 
     private static final String USER_CREATED_TOPIC = "user.created";
 
@@ -66,6 +83,53 @@ public class AuthService {
         return buildAuthResponse(savedUser, token);
     }
 
+    public AuthResponse login(LoginRequest request) {
+        log.info("Login attempt: {}", request.getEmail());
+
+        User user = userRepository.findByEmail(request.getEmail())
+                .orElseThrow(() -> new RuntimeException("User not found: " +request.getEmail()));
+
+        // Bcrypt verify - compare raw password with stored hash
+        if(!passwordEncoder.matches(request.getPassword(), user.getPassword())) {
+            throw new RuntimeException("Invalid password! Please try again");
+        }
+
+        log.info("Login successful: {}", user.getId());
+
+        // Generate JWT token
+        String token = generateToken(user.getId(), user.getEmail());
+
+        return buildAuthResponse(user, token);
+    }
+
+    // Generated access token
+    private String generateToken(String userId, String email) {
+        return Jwts.builder()
+                .claim("userId", userId)
+                .setSubject(email)
+                .setIssuedAt(new Date())
+                .setExpiration(new Date(
+                        System.currentTimeMillis() + jwtExpiration
+                ))
+                .signWith(getSignInKey(), SignatureAlgorithm.HS256)
+                .compact();
+    }
+
+    /*
+    * Generate refresh token
+    * Used to get a new access token when it expires
+    * Server validates and returns new access token
+    * Client sends refresh token to /auth/refresh endpoint
+     */
+    private String generateRefreshToken(String userId) {
+
+    }
+
+    private Key getSignInKey() {
+        byte[] keyBytes = Decoders.BASE64.decode(secretKey);
+        return Keys.hmacShaKeyFor(keyBytes);
+    }
+
     private AuthResponse buildAuthResponse(User user, String token) {
 
         AuthResponse response = new AuthResponse();
@@ -73,8 +137,10 @@ public class AuthService {
         response.setRefreshToken(generateRefreshToken(user.getId()));
         response.setUserId(user.getId());
         response.setEmail(user.getEmail());
+        response.setFirstName(user.getFirstName());
+        response.setLastName(user.getLastName());
 
-
+        return response;
     }
 
 }
