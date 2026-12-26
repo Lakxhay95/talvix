@@ -122,7 +122,15 @@ public class AuthService {
     * Client sends refresh token to /auth/refresh endpoint
      */
     private String generateRefreshToken(String userId) {
-
+        return Jwts.builder()
+                .claim("userId", userId)
+                .setSubject(userId)
+                .setIssuedAt(new Date())
+                .setExpiration(new Date(
+                        System.currentTimeMillis() + refreshExpiration
+                ))
+                .signWith(getSignInKey(), SignatureAlgorithm.HS256)
+                .compact();
     }
 
     private Key getSignInKey() {
